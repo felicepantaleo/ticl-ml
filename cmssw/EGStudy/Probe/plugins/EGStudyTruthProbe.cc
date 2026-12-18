@@ -1,8 +1,8 @@
 // Study probe, not for integration. Truth content of the HGCAL e/gamma objects at PU200.
 // Truth units: the reconstructed energy of a cell is shared by the simulated energies of its calo-boundary particles.
 // A truth object is the reconstructable-final-state ancestor of a calo-boundary particle (the particle itself when it
-// has none). The deposit of a truth object in a reco object is the shared cell energy summed over the hits of the
-// reco object, with the hit fractions applied.
+// has none), or the prompt signal electron or photon that it descends from. The deposit of a truth object in a reco
+// object is the shared cell energy summed over the hits of the reco object, with the hit fractions applied.
 // Tree obj: one row per reco object. kind 0 supercluster (coll = position in superClusters), 1 photon, 2 GsfElectron,
 // 3 TICL candidate, 4 e/gamma trackster. Common columns: kinematics, the truth deposits and the dominant truth object.
 // The x array holds the kind-specific columns (see fillX* below for the order).
@@ -123,8 +123,6 @@ private:
   const edm::EDGetTokenT<std::unordered_map<DetId, const unsigned int>> hitMapToken_;
   const edm::EDGetTokenT<edm::RefProdVector<HGCRecHitCollection>> hitsToken_;
   const edm::ESGetToken<TICLGeomHost, CaloGeometryRecord> ticlGeomToken_;
-  const edm::ESGetToken<TICLGeomLookupHost, CaloGeometryRecord> ticlGeomLookupToken_;
-  const edm::ESGetToken<TICLGeomLayersHost, CaloGeometryRecord> ticlGeomLayersToken_;
   ticlgeom::Tools tools_;
   const bool useEGammaTracksters_, useCandAlt_;
   const double minObjectPt_;
@@ -158,8 +156,6 @@ EGStudyTruthProbe::EGStudyTruthProbe(const edm::ParameterSet &cfg)
       hitMapToken_(consumes(cfg.getParameter<edm::InputTag>("hitMap"))),
       hitsToken_(consumes(cfg.getParameter<edm::InputTag>("hits"))),
       ticlGeomToken_(esConsumes<TICLGeomHost, CaloGeometryRecord, edm::Transition::BeginRun>()),
-      ticlGeomLookupToken_(esConsumes<TICLGeomLookupHost, CaloGeometryRecord, edm::Transition::BeginRun>()),
-      ticlGeomLayersToken_(esConsumes<TICLGeomLayersHost, CaloGeometryRecord, edm::Transition::BeginRun>()),
       useEGammaTracksters_(!cfg.getParameter<edm::InputTag>("eGammaTracksters").label().empty()),
       useCandAlt_(!cfg.getParameter<edm::InputTag>("candidatesAlt").label().empty()),
       minObjectPt_(cfg.getParameter<double>("minObjectPt")) {
@@ -168,7 +164,7 @@ EGStudyTruthProbe::EGStudyTruthProbe(const edm::ParameterSet &cfg)
     recHitTokens_.push_back(consumes<HGCRecHitCollection>(tag));
   for (auto const &tag : cfg.getParameter<std::vector<edm::InputTag>>("superClusters")) {
     scTokens_.push_back(consumes<std::vector<reco::SuperCluster>>(tag));
-    scIndexTokens_.push_back(mayConsume<std::vector<int>>(edm::InputTag(tag.label(), "tracksterIndex", tag.process())));
+    scIndexTokens_.push_back(consumes<std::vector<int>>(edm::InputTag(tag.label(), "tracksterIndex", tag.process())));
   }
   photonToken_ = consumes(cfg.getParameter<edm::InputTag>("photons"));
   electronToken_ = consumes(cfg.getParameter<edm::InputTag>("electrons"));
@@ -236,7 +232,7 @@ EGStudyTruthProbe::EGStudyTruthProbe(const edm::ParameterSet &cfg)
 }
 
 void EGStudyTruthProbe::beginRun(const edm::Run &, const edm::EventSetup &es) {
-  tools_.setGeometry(es.getData(ticlGeomToken_), es.getData(ticlGeomLookupToken_), es.getData(ticlGeomLayersToken_));
+  tools_.setGeometry(es.getData(ticlGeomToken_));
 }
 
 EGStudyTruthProbe::Truth EGStudyTruthProbe::truthOf(const Hits &hits) const {
@@ -380,6 +376,42 @@ void EGStudyTruthProbe::analyze(const edm::Event &event, const edm::EventSetup &
     return found;
   };
 
+  // Prompt signal electrons and photons of the endcaps: generator index and graph particle (same pdg id and momentum,
+  // each graph particle used once, -1 without one).
+  auto const &genParticles = event.get(genToken_);
+  std::vector<std::pair<unsigned int, int>> prompt;
+  std::vector<char> isPrompt(nP, 0);
+  for (unsigned int i = 0; i < genParticles.size(); ++i) {
+    auto const &g = genParticles[i];
+    if (g.status() != 1 || !g.isPromptFinalState() || (std::abs(g.pdgId()) != 11 && g.pdgId() != 22) ||
+        std::abs(g.eta()) < 1.5 || std::abs(g.eta()) > 3.)
+      continue;
+    int found = -1;
+    for (unsigned int p = 0; p < nP && found < 0; ++p) {
+      auto const &pd = graph.particles()[p];
+      if (!isPrompt[p] && pd.isSignal() && pd.pdgId == g.pdgId() &&
+          std::abs(pd.momentum.E() - g.energy()) <= 1e-4 * std::max(1., g.energy()) &&
+          reco::deltaR2(pd.momentum.eta(), pd.momentum.phi(), g.eta(), g.phi()) < 1e-6)
+        found = p;
+    }
+    if (found >= 0)
+      isPrompt[found] = 1;
+    prompt.emplace_back(i, found);
+  }
+  // The prompt particle that a particle descends from (the particle itself included), -1 without one.
+  auto promptOf = [&](unsigned int p) -> int {
+    constexpr int kMaxDepth = 64;
+    for (int depth = 0; depth < kMaxDepth; ++depth) {
+      if (isPrompt[p])
+        return static_cast<int>(p);
+      const auto parents = truth::Particle(&graph, p).parents();
+      if (parents.empty())
+        return -1;
+      p = parents[0].id();
+    }
+    return -1;
+  };
+
   cellTruth_.clear();
   recHitEnergy_.clear();
   cbObj_.clear();
@@ -397,8 +429,10 @@ void EGStudyTruthProbe::analyze(const edm::Event &event, const edm::EventSetup &
         cellTruth_[h.detId].emplace_back(static_cast<int>(p), h.energy);
         any = true;
       }
-    if (any)
-      cbObj_[p] = objectOf(p);
+    if (any) {
+      const int fromPrompt = promptOf(p);
+      cbObj_[p] = fromPrompt >= 0 ? fromPrompt : objectOf(p);
+    }
   }
   for (auto const &token : recHitTokens_)
     for (auto const &rh : event.get(token))
@@ -414,24 +448,10 @@ void EGStudyTruthProbe::analyze(const edm::Event &event, const edm::EventSetup &
     }
   }
 
-  // Gun particles and their truth objects (match by pdg id and momentum, each graph particle used once).
-  std::vector<char> usedKey(nP, 0);
-  for (auto const &g : event.get(genToken_)) {
-    if (g.status() != 1 || !g.isPromptFinalState() || (std::abs(g.pdgId()) != 11 && g.pdgId() != 22) ||
-        std::abs(g.eta()) < 1.5 || std::abs(g.eta()) > 3.)
-      continue;
-    gKey_ = -1;
-    for (unsigned int p = 0; p < nP; ++p) {
-      auto const &pd = graph.particles()[p];
-      if (usedKey[p] || !pd.isSignal() || pd.pdgId != g.pdgId())
-        continue;
-      if (std::abs(pd.momentum.E() - g.energy()) <= 1e-4 * std::max(1., g.energy()) &&
-          reco::deltaR2(pd.momentum.eta(), pd.momentum.phi(), g.eta(), g.phi()) < 1e-6) {
-        gKey_ = objectOf(p);
-        usedKey[p] = 1;
-        break;
-      }
-    }
+  // One row per prompt electron or photon. Its truth object is its graph particle.
+  for (auto const &[iGen, p] : prompt) {
+    auto const &g = genParticles[iGen];
+    gKey_ = p;
     gPdg_ = g.pdgId();
     gPt_ = g.pt();
     gEta_ = g.eta();
@@ -518,7 +538,8 @@ void EGStudyTruthProbe::analyze(const edm::Event &event, const edm::EventSetup &
         const auto &ts = (*egTsForFeatures)[x_[7]];
         const auto regression =
             egsc::regressionFeatures(sc, ts, egsc::cellFeatures(sc, hitMap, eventHits, tools_), eventHits.size());
-        const auto isolation = egsc::isolationEt(sc, tiles, lcs, egsc::kIsolationInnerDR, egsc::kIsolationOuterDR);
+        const auto isolation =
+            egsc::isolationEt(sc, tiles, lcs, tools_.lastLayer(), egsc::kIsolationInnerDR, egsc::kIsolationOuterDR);
         int type = 0;
         if (x_[7] < egIndexForFeatures->size()) {
           auto it = typeOfFinal.find((*egIndexForFeatures)[x_[7]]);

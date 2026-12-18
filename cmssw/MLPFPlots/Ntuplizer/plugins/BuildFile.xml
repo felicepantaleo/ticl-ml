@@ -1,0 +1,26 @@
+<use name="CommonTools/UtilAlgos"/>
+<use name="DataFormats/CaloRecHit"/>
+<use name="DataFormats/Common"/>
+<use name="DataFormats/DetId"/>
+<use name="DataFormats/HGCRecHit"/>
+<use name="DataFormats/HGCalReco"/>
+<use name="DataFormats/HepMCCandidate"/>
+<use name="DataFormats/JetReco"/>
+<use name="DataFormats/METReco"/>
+<use name="DataFormats/Math"/>
+<use name="DataFormats/ParticleFlowCandidate"/>
+<use name="DataFormats/TrackReco"/>
+<use name="DataFormats/VertexReco"/>
+<use name="FWCore/Framework"/>
+<use name="FWCore/ParameterSet"/>
+<use name="FWCore/ServiceRegistry"/>
+<use name="FWCore/Utilities"/>
+<use name="PhysicsTools/TruthInfo"/>
+<use name="SimDataFormats/Associations"/>
+<use name="SimDataFormats/PileupSummaryInfo"/>
+<use name="SimDataFormats/TruthInfo"/>
+<use name="Validation/TruthInfo"/>
+<use name="root"/>
+<library file="*.cc" name="MLPFPlotsNtuplizerPlugins">
+  <flags EDM_PLUGIN="1"/>
+</library>

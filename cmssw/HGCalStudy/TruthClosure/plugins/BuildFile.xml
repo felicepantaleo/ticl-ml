@@ -1,0 +1,12 @@
+<use name="CommonTools/UtilAlgos"/>
+<use name="DataFormats/ForwardDetId"/>
+<use name="DataFormats/HGCRecHit"/>
+<use name="FWCore/Framework"/>
+<use name="FWCore/ParameterSet"/>
+<use name="FWCore/ServiceRegistry"/>
+<use name="PhysicsTools/TruthInfo"/>
+<use name="SimDataFormats/TruthInfo"/>
+<use name="root"/>
+<library file="*.cc" name="HGCalStudyTruthClosurePlugins">
+  <flags EDM_PLUGIN="1"/>
+</library>

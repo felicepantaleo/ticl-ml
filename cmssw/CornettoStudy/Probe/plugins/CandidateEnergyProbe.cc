@@ -26,6 +26,7 @@
 #include "SimDataFormats/TruthInfo/interface/Graph.h"
 #include "SimDataFormats/TruthInfo/interface/LogicalGraphHitIndex.h"
 
+#include "CellScale.h"
 #include "TTree.h"
 
 namespace {
@@ -52,6 +53,7 @@ private:
   const edm::EDGetTokenT<std::vector<reco::CaloCluster>> lcToken_;
   const edm::EDGetTokenT<std::vector<ticl::Trackster>> tracksterToken_;
   const double minAbsEta_, maxAbsEta_;
+  studyprobe::CellScale cellScale_;
 
   TTree* tree_;
   int event_, lumi_, pdg_, charge_, nTk_, nTs_, tkMode_, tkHits_, tkLostOuter_, tkHP_, nLC_;
@@ -84,7 +86,8 @@ CandidateEnergyProbe::CandidateEnergyProbe(const edm::ParameterSet& cfg)
       lcToken_(consumes<std::vector<reco::CaloCluster>>(cfg.getParameter<edm::InputTag>("layerClusters"))),
       tracksterToken_(consumes<std::vector<ticl::Trackster>>(cfg.getParameter<edm::InputTag>("tracksters"))),
       minAbsEta_(cfg.getParameter<double>("minAbsEta")),
-      maxAbsEta_(cfg.getParameter<double>("maxAbsEta")) {
+      maxAbsEta_(cfg.getParameter<double>("maxAbsEta")),
+      cellScale_(cfg.getParameter<std::vector<edm::InputTag>>("recHits"), consumesCollector()) {
   usesResource(TFileService::kSharedResource);
   edm::Service<TFileService> fs;
   tree_ = fs->make<TTree>("cands", "candidate energy inputs and truth");
@@ -189,7 +192,8 @@ void CandidateEnergyProbe::analyze(const edm::Event& event, const edm::EventSetu
   lumi_ = event.id().luminosityBlock();
   const unsigned int nP = graph.particles().size();
 
-  // Simulated HGCAL energy per cell and calo-boundary particle.
+  cellScale_.setEvent(event, graph, index);
+  // Energy per cell and calo-boundary particle (CellScale.h).
   std::unordered_map<uint32_t, std::vector<std::pair<int, float>>> cellTruth;
   std::vector<truth::LogicalGraphHitIndex::Hit> hits;
   for (unsigned int p = 0; p < nP; ++p) {
@@ -198,8 +202,8 @@ void CandidateEnergyProbe::analyze(const edm::Event& event, const edm::EventSetu
     hits.clear();
     index.appendSubgraphHits(truth::HitChannel::Calo, p, hits);
     for (auto const& h : hits)
-      if (isHGCal(h.detId) && h.energy > 0.f)
-        cellTruth[h.detId].emplace_back(static_cast<int>(p), h.energy);
+      if (const float energy = h.energy * cellScale_(h.detId); isHGCal(h.detId) && energy > 0.f)
+        cellTruth[h.detId].emplace_back(static_cast<int>(p), energy);
   }
   // Total HGCAL energy of a particle and its descendants.
   auto subtreeEnergy = [&](int p, std::unordered_map<uint32_t, float>& cells) {
@@ -211,8 +215,9 @@ void CandidateEnergyProbe::analyze(const edm::Event& event, const edm::EventSetu
     double total = 0.;
     for (auto const& h : hits)
       if (isHGCal(h.detId) && h.energy > 0.f) {
-        cells[h.detId] += h.energy;
-        total += h.energy;
+        const float energy = h.energy * cellScale_(h.detId);
+        cells[h.detId] += energy;
+        total += energy;
       }
     return static_cast<float>(total);
   };

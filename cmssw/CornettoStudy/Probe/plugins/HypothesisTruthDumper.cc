@@ -36,6 +36,7 @@
 #include "SimDataFormats/TruthInfo/interface/Particle.h"
 
 #include "TString.h"
+#include "CellScale.h"
 #include "TTree.h"
 
 namespace {
@@ -76,6 +77,7 @@ private:
   edm::EDGetTokenT<truth::LogicalGraphHitIndex> hitIndexToken_;
   edm::EDGetTokenT<std::vector<unsigned int>> legsToken_;
   const double maxSharedFraction_;
+  studyprobe::CellScale cellScale_;
 
   TTree* tree_;
   TTree* pairs_;
@@ -93,7 +95,8 @@ private:
 };
 
 HypothesisTruthDumper::HypothesisTruthDumper(const edm::ParameterSet& cfg)
-    : maxSharedFraction_(cfg.getParameter<double>("maxSharedFraction")) {
+    : maxSharedFraction_(cfg.getParameter<double>("maxSharedFraction")),
+      cellScale_(cfg.getParameter<std::vector<edm::InputTag>>("recHits"), consumesCollector()) {
   usesResource(TFileService::kSharedResource);
   const auto m = cfg.getParameter<std::string>("hypothesisModule");
   typeT_ = hyp<int>(m, "hypType");
@@ -238,7 +241,8 @@ void HypothesisTruthDumper::analyze(const edm::Event& event, const edm::EventSet
   auto objectFor = [&](unsigned int p) { return objectOf[p] >= 0 ? objectOf[p] : static_cast<int>(p); };
   auto pdgOf = [&](int obj) { return obj >= 0 && obj < static_cast<int>(nP) ? graph.particles()[obj].pdgId : 0; };
 
-  // Simulated HGCAL energy per cell and truth object, from the calo-boundary particles.
+  cellScale_.setEvent(event, graph, index);
+  // Energy per cell and truth object, from the calo-boundary particles (CellScale.h).
   std::unordered_map<uint32_t, std::vector<std::pair<int, float>>> cellTruth;
   // EM origin per cell: (pi0 parent or -1, photon daughter of the pi0 or the EM particle itself, energy); hadronic
   // energy has photon -1.
@@ -274,8 +278,11 @@ void HypothesisTruthDumper::analyze(const edm::Event& event, const edm::EventSet
     }
     for (auto const& h : hits)
       if (isHGCal(h.detId) && h.energy > 0.f) {
-        cellTruth[h.detId].emplace_back(obj, h.energy);
-        cellSpecies[h.detId].emplace_back(pi0, photon, h.energy);
+        const float energy = h.energy * cellScale_(h.detId);
+        if (!(energy > 0.f))
+          continue;
+        cellTruth[h.detId].emplace_back(obj, energy);
+        cellSpecies[h.detId].emplace_back(pi0, photon, energy);
       }
   }
   // Footprint species: 111 when one pi0 dominates the EM energy with at least two photons above 10% of its energy, 22
@@ -332,7 +339,7 @@ void HypothesisTruthDumper::analyze(const edm::Event& event, const edm::EventSet
   auto lcsOf = [&](unsigned int h) { return std::span<const int>(lcs.data() + lcOff[h], lcOff[h + 1] - lcOff[h]); };
   auto species = [&](unsigned int h, float& frac) { return speciesOf(lcsOf(h), frac); };
 
-  // Footprint composition by truth object (simulated energy weighted by the layer-cluster hit fraction).
+  // Footprint composition by truth object (energy of the cells, CellScale.h, weighted by the layer-cluster hit fraction).
   auto compositionOf = [&](std::span<const int> lcList) {
     std::map<int, double> comp;
     for (const int lcIdx : lcList) {
@@ -414,8 +421,9 @@ void HypothesisTruthDumper::analyze(const edm::Event& event, const edm::EventSet
     double total = 0.;
     for (auto const& hit : hits)
       if (isHGCal(hit.detId) && hit.energy > 0.f) {
-        subtree[hit.detId] += hit.energy;
-        total += hit.energy;
+        const float energy = hit.energy * cellScale_(hit.detId);
+        subtree[hit.detId] += energy;
+        total += energy;
       }
     if (total <= 0.)
       return 0.f;

@@ -8,7 +8,9 @@
 //   ts      one row per trackster per stage: energies, PID, dominant object, purity, completeness, merging.
 //   objs    one row per truth object per stage: best completeness, purity of that trackster, fragmentation.
 //   cands   one row per candidate: pdg, energy, truth species and purity of its tracksters, track truth.
-// Deposit shares use the simulated HGCAL energy; responses use the energy of the object at the calo boundary.
+// Deposit shares use the simulated energy of each cell, scaled to the rechit energy of the cell when the parameter
+// recHits is not empty (CellScale.h). minObjDeposit has the unit of the deposit. Responses use the energy of the object
+// at the calo boundary.
 
 #include <algorithm>
 #include <array>
@@ -38,6 +40,7 @@
 #include "SimDataFormats/TruthInfo/interface/LogicalGraphHitIndex.h"
 #include "SimDataFormats/TruthInfo/interface/Particle.h"
 
+#include "CellScale.h"
 #include "TTree.h"
 
 namespace {
@@ -98,9 +101,10 @@ private:
   const edm::EDGetTokenT<MapType> tkR2tToken_;
   const double lcAllAbove_, minObjDeposit_;
   const unsigned int lcPrescale_;
+  studyprobe::CellScale cellScale_;
 
   TTree *lcT_, *objregT_, *tsT_, *objsT_, *candT_;
-  int event_;
+  int event_, lumi_;
   // lcs
   int lcRegion_, lcLayer_, lcThick_, lcNHits_, lcMask_, lcUsed_, lcSpecies_, lcSignal_;
   float lcE_, lcEta_, lcTruth_, lcPurity_, lcWeight_;
@@ -131,7 +135,8 @@ StageTruthProbe::StageTruthProbe(const edm::ParameterSet& cfg)
       tkR2tToken_(consumes<MapType>(cfg.getParameter<edm::InputTag>("trackRecoToTruth"))),
       lcAllAbove_(cfg.getParameter<double>("lcAllAbove")),
       minObjDeposit_(cfg.getParameter<double>("minObjDeposit")),
-      lcPrescale_(cfg.getParameter<unsigned int>("lcPrescale")) {
+      lcPrescale_(cfg.getParameter<unsigned int>("lcPrescale")),
+      cellScale_(cfg.getParameter<std::vector<edm::InputTag>>("recHits"), consumesCollector()) {
   usesResource(TFileService::kSharedResource);
   for (auto const& t : cfg.getParameter<std::vector<edm::InputTag>>("masks"))
     maskTokens_.push_back(consumes<std::vector<float>>(t));
@@ -150,6 +155,7 @@ StageTruthProbe::StageTruthProbe(const edm::ParameterSet& cfg)
   lcT_ = fs->make<TTree>("lcs", "lcs");
   ints(lcT_,
        {{"event", &event_},
+        {"lumi", &lumi_},
         {"region", &lcRegion_},
         {"layer", &lcLayer_},
         {"thick", &lcThick_},
@@ -162,6 +168,7 @@ StageTruthProbe::StageTruthProbe(const edm::ParameterSet& cfg)
   objregT_ = fs->make<TTree>("objreg", "objreg");
   ints(objregT_,
        {{"event", &event_},
+        {"lumi", &lumi_},
         {"obj", &orObj_},
         {"region", &orRegion_},
         {"species", &orSpecies_},
@@ -180,6 +187,7 @@ StageTruthProbe::StageTruthProbe(const edm::ParameterSet& cfg)
   tsT_ = fs->make<TTree>("ts", "ts");
   ints(tsT_,
        {{"event", &event_},
+        {"lumi", &lumi_},
         {"stage", &tsStage_},
         {"nLC", &tsNLC_},
         {"domSpecies", &tsDomSpecies_},
@@ -203,6 +211,7 @@ StageTruthProbe::StageTruthProbe(const edm::ParameterSet& cfg)
   objsT_ = fs->make<TTree>("objs", "objs");
   ints(objsT_,
        {{"event", &event_},
+        {"lumi", &lumi_},
         {"stage", &osStage_},
         {"species", &osSpecies_},
         {"signal", &osSignal_},
@@ -219,6 +228,7 @@ StageTruthProbe::StageTruthProbe(const edm::ParameterSet& cfg)
   candT_ = fs->make<TTree>("cands", "cands");
   ints(candT_,
        {{"event", &event_},
+        {"lumi", &lumi_},
         {"pdg", &cPdg_},
         {"charge", &cCharge_},
         {"nTs", &cNTs_},
@@ -236,6 +246,7 @@ void StageTruthProbe::analyze(const edm::Event& event, const edm::EventSetup&) {
   auto const& tkR2t = event.get(tkR2tToken_).getMap();
   auto const& cands = event.get(candToken_);
   event_ = event.id().event();
+  lumi_ = event.id().luminosityBlock();
   const unsigned int nP = graph.particles().size();
   const unsigned int nLC = lcs.size();
 
@@ -253,6 +264,7 @@ void StageTruthProbe::analyze(const edm::Event& event, const edm::EventSetup&) {
   auto speciesOfObj = [&](int obj) { return speciesOfPdg(graph.particles()[obj].pdgId); };
   auto isSignalObj = [&](int obj) { return graph.particles()[obj].eventId == 0 ? 1 : 0; };
 
+  cellScale_.setEvent(event, graph, index);
   // Cell truth and object totals.
   std::unordered_map<uint32_t, std::vector<std::pair<int, float>>> cellTruth;
   std::unordered_map<int, double> objDeposit, objE;
@@ -272,9 +284,12 @@ void StageTruthProbe::analyze(const edm::Event& event, const edm::EventSetup&) {
       const int r = regionOf(id);
       if (r < 0 || !(h.energy > 0.f))
         continue;
-      cellTruth[h.detId].emplace_back(obj, h.energy);
-      objDeposit[obj] += h.energy;
-      objRegDeposit[obj][r] += h.energy;
+      const float energy = h.energy * cellScale_(h.detId);
+      if (!(energy > 0.f))
+        continue;
+      cellTruth[h.detId].emplace_back(obj, energy);
+      objDeposit[obj] += energy;
+      objRegDeposit[obj][r] += energy;
       any = true;
     }
     if (any) {
@@ -538,12 +553,18 @@ void StageTruthProbe::analyze(const edm::Event& event, const edm::EventSetup&) {
     std::unordered_map<int, double> comp;
     double tot = 0.;
     for (auto const& t : c.tracksters())
-      for (auto v : t->vertices())
-        if (v < nLC)
-          for (auto const& [obj, e] : lcComp[v]) {
-            comp[obj] += e;
-            tot += e;
-          }
+      for (size_t i = 0; i < t->vertices().size(); ++i) {
+        const auto v = t->vertices()[i];
+        if (v >= nLC)
+          continue;
+        const float m = t->vertex_multiplicity().size() > i && t->vertex_multiplicity()[i] > 0.f
+                            ? 1.f / t->vertex_multiplicity()[i]
+                            : 1.f;
+        for (auto const& [obj, e] : lcComp[v]) {
+          comp[obj] += m * e;
+          tot += m * e;
+        }
+      }
     int dom = -1;
     double domE = 0.;
     for (auto const& [obj, e] : comp)

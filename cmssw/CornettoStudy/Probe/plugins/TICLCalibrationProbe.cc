@@ -1,22 +1,15 @@
-// Study probe, not for integration. Training rows of two calibrations of TICLv6:
-// - tree "groups": one row per final trackster that charged hadrons share in the arbitration (tracks in mode charged
+// Study probe, not for integration. Training rows of the charged-hadron energy calibration of TICLv6.
+// Tree "groups": one row per final trackster that charged hadrons share in the arbitration (tracks in mode charged
 //   hadron or recovery on a hadronic trackster, and jet members): calorimeter features of the trackster, the energies
 //   and variances of the tracks (pion mass, trackMomentumErrorScale x sigma(p)), and the truth: the energy of the best
 //   truth particle of each track (track associator) and the adaptive-associator truth particle of the trackster.
-// - tree "superclusters": one row per TICL e/gamma supercluster: the regression features (EGammaSuperClusterFeatures.h),
-//   and the truth: the adaptive-associator truth particle of its final trackster, and the nearest generator electron or
-//   photon (status 1) within dR 0.1.
 
 #include <algorithm>
 #include <cmath>
 #include <vector>
 
 #include "CommonTools/UtilAlgos/interface/TFileService.h"
-#include "DataFormats/EgammaReco/interface/SuperCluster.h"
-#include "DataFormats/EgammaReco/interface/SuperClusterFwd.h"
 #include "DataFormats/HGCalReco/interface/Trackster.h"
-#include "DataFormats/HepMCCandidate/interface/GenParticle.h"
-#include "DataFormats/Math/interface/deltaR.h"
 #include "DataFormats/TrackReco/interface/Track.h"
 #include "FWCore/Framework/interface/Event.h"
 #include "FWCore/Framework/interface/MakerMacros.h"
@@ -24,11 +17,9 @@
 #include "FWCore/ParameterSet/interface/ParameterSet.h"
 #include "FWCore/ServiceRegistry/interface/Service.h"
 #include "RecoTICL/Interpretation/interface/AssignmentMaps.h"
-#include "RecoTICL/ParticleFlow/interface/EGammaSuperClusterFeatures.h"
 #include "SimDataFormats/Associations/interface/TICLAssociationMap.h"
 #include "SimDataFormats/TruthInfo/interface/Graph.h"
 
-#include "TString.h"
 #include "TTree.h"
 
 namespace {
@@ -57,24 +48,15 @@ private:
   const edm::EDGetTokenT<MapType> tkR2tToken_;
   const edm::EDGetTokenT<MapType> tsR2tToken_;
   const edm::EDGetTokenT<truth::Graph> graphToken_;
-  const edm::EDGetTokenT<reco::SuperClusterCollection> scToken_;
-  const edm::EDGetTokenT<std::vector<int>> scIndexToken_;
-  const edm::EDGetTokenT<std::vector<ticl::Trackster>> egToken_;
-  const edm::EDGetTokenT<std::vector<int>> egIndexToken_;
-  const edm::EDGetTokenT<std::vector<reco::GenParticle>> genToken_;
   const float trackMomentumErrorScale_;
 
-  TTree *groups_, *superClusters_;
-  int event_;
+  TTree* groups_;
+  int event_, lumi_;
   // groups
   int gTs_, gHadronic_, gNLC_, gNTracks_, gNJetMembers_, gAdPdg_, gAdSignal_;
   float gRegE_, gRawE_, gRawEmE_, gAbsEta_, gSigPCA_[3], gAdE_, gAdScore_, gAdShared_;
   std::vector<float> gTrkE_, gTrkVar_, gTrkTrueE_, gTrkPurity_;
   std::vector<int> gTrkTruePdg_, gTrkMode_;
-  // superclusters
-  int sNClusters_, sAdPdg_, sAdSignal_, sGenPdg_;
-  float sFeatures_[ticl::egammaSuperCluster::kNFeatures], sRawE_, sE_, sEta_, sPhi_, sAdE_, sAdScore_, sAdShared_,
-      sGenE_, sGenDR_;
 };
 
 TICLCalibrationProbe::TICLCalibrationProbe(const edm::ParameterSet& cfg)
@@ -85,17 +67,12 @@ TICLCalibrationProbe::TICLCalibrationProbe(const edm::ParameterSet& cfg)
       tkR2tToken_(consumes(cfg.getParameter<edm::InputTag>("trackRecoToTruth"))),
       tsR2tToken_(consumes(cfg.getParameter<edm::InputTag>("tracksterRecoToTruth"))),
       graphToken_(consumes(cfg.getParameter<edm::InputTag>("graph"))),
-      scToken_(consumes(cfg.getParameter<edm::InputTag>("superClusters"))),
-      scIndexToken_(consumes(edm::InputTag(cfg.getParameter<edm::InputTag>("superClusters").label(), "tracksterIndex"))),
-      egToken_(consumes(cfg.getParameter<edm::InputTag>("eGammaTracksters"))),
-      egIndexToken_(
-          consumes(edm::InputTag(cfg.getParameter<edm::InputTag>("eGammaTracksters").label(), "interpretationIndex"))),
-      genToken_(consumes(cfg.getParameter<edm::InputTag>("genParticles"))),
       trackMomentumErrorScale_(cfg.getParameter<double>("trackMomentumErrorScale")) {
   usesResource("TFileService");
   edm::Service<TFileService> fs;
   groups_ = fs->make<TTree>("groups", "charged-hadron groups on a final trackster");
   groups_->Branch("event", &event_);
+  groups_->Branch("lumi", &lumi_);
   groups_->Branch("ts", &gTs_);
   groups_->Branch("hadronic", &gHadronic_);
   groups_->Branch("nLC", &gNLC_);
@@ -117,22 +94,6 @@ TICLCalibrationProbe::TICLCalibrationProbe(const edm::ParameterSet& cfg)
   groups_->Branch("trkPurity", &gTrkPurity_);
   groups_->Branch("trkTruePdg", &gTrkTruePdg_);
   groups_->Branch("trkMode", &gTrkMode_);
-  superClusters_ = fs->make<TTree>("superclusters", "TICL e/gamma superclusters");
-  superClusters_->Branch("event", &event_);
-  superClusters_->Branch("features", sFeatures_, Form("features[%zu]/F", ticl::egammaSuperCluster::kNFeatures));
-  superClusters_->Branch("rawE", &sRawE_);
-  superClusters_->Branch("energy", &sE_);
-  superClusters_->Branch("eta", &sEta_);
-  superClusters_->Branch("phi", &sPhi_);
-  superClusters_->Branch("nClusters", &sNClusters_);
-  superClusters_->Branch("adPdg", &sAdPdg_);
-  superClusters_->Branch("adSignal", &sAdSignal_);
-  superClusters_->Branch("adE", &sAdE_);
-  superClusters_->Branch("adScore", &sAdScore_);
-  superClusters_->Branch("adShared", &sAdShared_);
-  superClusters_->Branch("genPdg", &sGenPdg_);
-  superClusters_->Branch("genE", &sGenE_);
-  superClusters_->Branch("genDR", &sGenDR_);
 }
 
 TICLCalibrationProbe::Match TICLCalibrationProbe::bestMatch(const MapType& map,
@@ -141,8 +102,8 @@ TICLCalibrationProbe::Match TICLCalibrationProbe::bestMatch(const MapType& map,
   Match m;
   if (key >= map.size() || map[key].empty())
     return m;
-  auto best =
-      std::min_element(map[key].begin(), map[key].end(), [](auto const& a, auto const& b) { return a.score() < b.score(); });
+  auto best = std::min_element(
+      map[key].begin(), map[key].end(), [](auto const& a, auto const& b) { return a.score() < b.score(); });
   if (best->index() >= nParticles)
     return m;
   m.particle = static_cast<int>(best->index());
@@ -153,6 +114,7 @@ TICLCalibrationProbe::Match TICLCalibrationProbe::bestMatch(const MapType& map,
 
 void TICLCalibrationProbe::analyze(const edm::Event& evt, const edm::EventSetup&) {
   event_ = static_cast<int>(evt.id().event());
+  lumi_ = static_cast<int>(evt.id().luminosityBlock());
   const auto& tracksters = evt.get(tracksterToken_);
   const auto& trackToTrackster = evt.get(trackToTracksterToken_);
   const auto& trackMode = evt.get(trackModeToken_);
@@ -214,47 +176,6 @@ void TICLCalibrationProbe::analyze(const edm::Event& evt, const edm::EventSetup&
     }
     gNTracks_ = static_cast<int>(groupTracks[ts].size());
     groups_->Fill();
-  }
-
-  // TICL e/gamma superclusters.
-  const auto& superClusters = evt.get(scToken_);
-  const auto& scIndex = evt.get(scIndexToken_);
-  const auto& eGammaTracksters = evt.get(egToken_);
-  const auto& egIndex = evt.get(egIndexToken_);
-  const auto genH = evt.getHandle(genToken_);
-  for (std::size_t i = 0; i < superClusters.size() && i < scIndex.size(); ++i) {
-    const auto& sc = superClusters[i];
-    const int k = scIndex[i];
-    if (k < 0 || k >= static_cast<int>(eGammaTracksters.size()) || k >= static_cast<int>(egIndex.size()))
-      continue;
-    const auto features = ticl::egammaSuperCluster::regressionFeatures(sc, eGammaTracksters[k]);
-    std::copy(features.begin(), features.end(), sFeatures_);
-    sRawE_ = sc.rawEnergy();
-    sE_ = sc.energy();
-    sEta_ = sc.eta();
-    sPhi_ = sc.phi();
-    sNClusters_ = static_cast<int>(sc.clustersSize());
-    const auto ad = bestMatch(tsR2t, static_cast<unsigned int>(egIndex[k]), nP);
-    sAdPdg_ = ad.particle >= 0 ? graph.particles()[ad.particle].pdgId : 0;
-    sAdSignal_ = ad.particle >= 0 && graph.particles()[ad.particle].isSignal() ? 1 : 0;
-    sAdE_ = ad.particle >= 0 ? graph.particles()[ad.particle].momentum.energy() : -1.f;
-    sAdScore_ = ad.score;
-    sAdShared_ = ad.shared;
-    sGenPdg_ = 0;
-    sGenE_ = -1.f;
-    sGenDR_ = -1.f;
-    if (genH.isValid())
-      for (auto const& g : *genH) {
-        if (g.status() != 1 || (std::abs(g.pdgId()) != 11 && g.pdgId() != 22))
-          continue;
-        const float dr = reco::deltaR(sc.eta(), sc.phi(), g.eta(), g.phi());
-        if (dr < 0.1f && (sGenDR_ < 0.f || dr < sGenDR_)) {
-          sGenDR_ = dr;
-          sGenPdg_ = g.pdgId();
-          sGenE_ = g.energy();
-        }
-      }
-    superClusters_->Fill();
   }
 }
 
