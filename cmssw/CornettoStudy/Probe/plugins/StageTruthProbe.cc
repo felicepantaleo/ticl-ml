@@ -41,6 +41,7 @@
 #include "SimDataFormats/TruthInfo/interface/Particle.h"
 
 #include "CellScale.h"
+#include "TrackTruth.h"
 #include "TTree.h"
 
 namespace {
@@ -580,10 +581,9 @@ void StageTruthProbe::analyze(const edm::Event& event, const edm::EventSetup&) {
     if (!c.trackPtrs().empty() && c.trackPtrs()[0].isNonnull()) {
       const auto key = c.trackPtrs()[0].key();
       if (key < tkR2t.size() && !tkR2t[key].empty()) {
-        auto b = std::min_element(
-            tkR2t[key].begin(), tkR2t[key].end(), [](auto const& a, auto const& b) { return a.score() < b.score(); });
-        if (b->index() < nP)
-          cTrackSpecies_ = speciesOfObj(objectFor(b->index()));
+        const int b = studyprobe::trackParticle(tkR2t[key], index, nP).particle;
+        if (b >= 0)
+          cTrackSpecies_ = speciesOfObj(objectFor(b));
       }
     }
     candT_->Fill();

@@ -27,6 +27,7 @@
 #include "SimDataFormats/TruthInfo/interface/LogicalGraphHitIndex.h"
 
 #include "CellScale.h"
+#include "TrackTruth.h"
 #include "TTree.h"
 
 namespace {
@@ -230,12 +231,11 @@ void CandidateEnergyProbe::analyze(const edm::Event& event, const edm::EventSetu
     const auto key = c.trackPtr().key();
     if (key >= tkR2t.size() || tkR2t[key].empty())
       continue;
-    auto best = std::min_element(
-        tkR2t[key].begin(), tkR2t[key].end(), [](auto const& a, auto const& b) { return a.score() < b.score(); });
-    if (best->index() >= nP || represented[best->index()])
+    const int best = studyprobe::trackParticle(tkR2t[key], index, nP).particle;
+    if (best < 0 || represented[best])
       continue;
-    represented[best->index()] = true;
-    for (auto const& d : graph.particle(best->index()).descendants())
+    represented[best] = true;
+    for (auto const& d : graph.particle(best).descendants())
       represented[d.id()] = true;
   }
 
@@ -272,16 +272,15 @@ void CandidateEnergyProbe::analyze(const edm::Event& event, const edm::EventSetu
       tkLostOuter_ = tk.hitPattern().numberOfLostHits(reco::HitPattern::MISSING_OUTER_HITS);
       tkHP_ = tk.quality(reco::TrackBase::highPurity) ? 1 : 0;
       if (key < tkR2t.size() && !tkR2t[key].empty()) {
-        auto best = std::min_element(
-            tkR2t[key].begin(), tkR2t[key].end(), [](auto const& a, auto const& b) { return a.score() < b.score(); });
-        if (best->index() < nP) {
-          tkParticle = static_cast<int>(best->index());
+        const auto best = studyprobe::trackParticle(tkR2t[key], index, nP);
+        if (best.particle >= 0) {
+          tkParticle = best.particle;
           auto const& pd = graph.particles()[tkParticle];
           tkTruthPdg_ = pd.pdgId;
           tkTruthSignal_ = pd.isSignal() ? 1 : 0;
           tkTruthE_ = pd.momentum.energy();
           tkTruthP_ = pd.momentum.P();
-          tkTruthPurity_ = 1.f - best->score();
+          tkTruthPurity_ = 1.f - best.score;
         }
       }
     }

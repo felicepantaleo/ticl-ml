@@ -37,6 +37,7 @@
 
 #include "TString.h"
 #include "CellScale.h"
+#include "TrackTruth.h"
 #include "TTree.h"
 
 namespace {
@@ -362,18 +363,15 @@ void HypothesisTruthDumper::analyze(const edm::Event& event, const edm::EventSet
     purity = 0.f;
     if (t < 0 || t >= static_cast<int>(tkR2t.size()) || tkR2t[t].empty())
       return -1;
-    auto best = std::min_element(
-        tkR2t[t].begin(), tkR2t[t].end(), [](auto const& a, auto const& b) { return a.score() < b.score(); });
-    purity = 1.f - best->score();
-    return best->index() < nP ? objectFor(best->index()) : -1;
+    auto const best = studyprobe::trackParticle(tkR2t[t], index, nP);
+    purity = 1.f - best.score;
+    return best.particle >= 0 ? objectFor(best.particle) : -1;
   };
   // Truth particle of a track (not mapped to an object), -1 when none.
   auto trackParticle = [&](int t) {
     if (t < 0 || t >= static_cast<int>(tkR2t.size()) || tkR2t[t].empty())
       return -1;
-    auto best = std::min_element(
-        tkR2t[t].begin(), tkR2t[t].end(), [](auto const& a, auto const& b) { return a.score() < b.score(); });
-    return best->index() < nP ? static_cast<int>(best->index()) : -1;
+    return studyprobe::trackParticle(tkR2t[t], index, nP).particle;
   };
   // The photon that a track comes from through a chain of e+-: the first photon above its truth particle, which must
   // be an e+-; -1 when none.

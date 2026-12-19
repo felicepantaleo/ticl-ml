@@ -19,8 +19,11 @@
 #include "RecoTICL/Interpretation/interface/AssignmentMaps.h"
 #include "SimDataFormats/Associations/interface/TICLAssociationMap.h"
 #include "SimDataFormats/TruthInfo/interface/Graph.h"
+#include "SimDataFormats/TruthInfo/interface/LogicalGraphHitIndex.h"
 
 #include "TTree.h"
+
+#include "TrackTruth.h"
 
 namespace {
   using MapType = ticl::TICLAssociationMap<ticl::mapWithSharedEnergyAndScore>;
@@ -48,6 +51,7 @@ private:
   const edm::EDGetTokenT<MapType> tkR2tToken_;
   const edm::EDGetTokenT<MapType> tsR2tToken_;
   const edm::EDGetTokenT<truth::Graph> graphToken_;
+  const edm::EDGetTokenT<truth::LogicalGraphHitIndex> hitIndexToken_;
   const float trackMomentumErrorScale_;
 
   TTree* groups_;
@@ -67,6 +71,7 @@ TICLCalibrationProbe::TICLCalibrationProbe(const edm::ParameterSet& cfg)
       tkR2tToken_(consumes(cfg.getParameter<edm::InputTag>("trackRecoToTruth"))),
       tsR2tToken_(consumes(cfg.getParameter<edm::InputTag>("tracksterRecoToTruth"))),
       graphToken_(consumes(cfg.getParameter<edm::InputTag>("graph"))),
+      hitIndexToken_(consumes<truth::LogicalGraphHitIndex>(cfg.getParameter<edm::InputTag>("hitIndex"))),
       trackMomentumErrorScale_(cfg.getParameter<double>("trackMomentumErrorScale")) {
   usesResource("TFileService");
   edm::Service<TFileService> fs;
@@ -123,6 +128,7 @@ void TICLCalibrationProbe::analyze(const edm::Event& evt, const edm::EventSetup&
   const auto& tsR2t = evt.get(tsR2tToken_);
   const auto& graph = evt.get(graphToken_);
   const std::size_t nP = graph.particles().size();
+  const auto& hitIndex = evt.get(hitIndexToken_);
 
   // Charged-hadron groups, as in TICLCandidateArbitrationProducer.
   std::vector<std::vector<unsigned int>> groupTracks(tracksters.size());
@@ -169,7 +175,8 @@ void TICLCalibrationProbe::analyze(const edm::Event& evt, const edm::EventSetup&
       gTrkVar_.push_back(sigmaP * sigmaP);
       gTrkMode_.push_back(trackMode[iTrack]);
       gNJetMembers_ += trackMode[iTrack] == static_cast<int>(ticl::TrackMode::kJetMember) ? 1 : 0;
-      const auto m = bestMatch(tkR2t, iTrack, nP);
+      const auto m =
+          iTrack < tkR2t.size() ? studyprobe::trackParticle(tkR2t[iTrack], hitIndex, nP) : studyprobe::TrackMatch{};
       gTrkTrueE_.push_back(m.particle >= 0 ? graph.particles()[m.particle].momentum.energy() : -1.f);
       gTrkPurity_.push_back(m.particle >= 0 ? 1.f - m.score : -1.f);
       gTrkTruePdg_.push_back(m.particle >= 0 ? graph.particles()[m.particle].pdgId : 0);
