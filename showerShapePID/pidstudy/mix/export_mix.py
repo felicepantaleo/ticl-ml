@@ -4,10 +4,10 @@ shape PID and the 6 raw layer-cluster profile values (largest share, core shares
 |z| extent; ticl::layerClusterProfile); output "pid" [N, 8] in Trackster::ParticleType order.
 
 The network gives the species fractions (photon, electron, pi0, charged hadron, neutral hadron, muon, other). Their EM
-sum s = photon + electron + pi0 is mapped per raw energy onto the CNN scale (photon + electron of the CNN it replaces) by
+sum s = photon + electron + pi0 is mapped per raw energy onto the same EM sum of the PID that made the rows (CNN below) by
 matching the hadron quantiles (hadron: truth EM fraction < 0.5) in raw-energy bins, linear in log(1 + E) between the bin
 centres (pidstudy/shape/emap.py on the logit of s). The EM slots are scaled by g/s, the other slots by (1 - g)/(1 - s),
-so every threshold on photon + electron keeps the CNN hadron mis-identification in every energy bin.
+so every threshold on photon + electron + pi0 keeps the CNN hadron mis-identification in every energy bin.
 
 usage: export_mix.py <hi|fin> <model stem>   (reads <stem>.pt, writes <stem>_mapped.onnx and <stem>_map.json)
 """
@@ -93,7 +93,7 @@ def main():
     em = EMLogit(net).eval()
     with torch.no_grad():
         u = np.concatenate([to_np(em.logit(torch.tensor(Xraw[i:i + 500000]))) for i in range(0, len(Xraw), 500000)])
-    cnn = A["prob"][:, 0] + A["prob"][:, 1]
+    cnn = A["prob"][:, 0] + A["prob"][:, 1] + A["prob"][:, 3]  # EM sum of the PID of the rows: photon, electron, pi0
     had = tr & (F[:, 0] + F[:, 1] + F[:, 2] < 0.5)
     edges = [EDGES[0]]
     for e in EDGES[1:]:

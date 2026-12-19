@@ -16,11 +16,11 @@ tracksters, `ticlTracksterInterpretations`). The CMSSW plugin is `TracksterInfer
 - Loss: soft cross entropy. Each raw-energy bin gets the same total weight. AdamW 2e-3, weight decay 1e-4,
   ReduceLROnPlateau 0.5/3, at most 300 epochs.
 - Rows: raw energy >= 1 GeV, with a truth deposit. Split: chain % 4 == 3 is validation.
-- Map (`export_mix.py`): the EM sum s = photon + electron + pi0 is mapped per raw energy onto the scale of the CNN
-  that the model replaces. The map matches the hadron quantiles (hadron: truth EM fraction < 0.5) in raw-energy bins,
-  linear in log(1 + E) between the bin centres. The EM slots are scaled by g/s, the other slots by (1 - g)/(1 - s).
-  So a threshold on photon + electron keeps the CNN hadron mis-identification in every energy bin. The output is the
-  8 PID slots of a trackster.
+- Map (`export_mix.py`): the EM sum s = photon + electron + pi0 is mapped per raw energy onto the same EM sum of the
+  PID that made the probe rows (the CNN for rt3p2). The map matches the hadron quantiles (hadron: truth EM fraction
+  < 0.5) in raw-energy bins, linear in log(1 + E) between the bin centres. The EM slots are scaled by g/s, the other
+  slots by (1 - g)/(1 - s). So a threshold on photon + electron + pi0 keeps the hadron mis-identification of that PID in
+  every energy bin. The output is the 8 PID slots of a trackster.
 
 ## Steps
 
@@ -57,4 +57,5 @@ made the v1 model of the final tracksters. `pidstudy/stage2/probe_block.py` and 
 
 `logs/`: training and export logs, `_eval.json` and `_map.json` of both levels. Parity ONNX against torch: hi
 9.5e-7, fin 5.4e-7. A run of `export_mix.py hi` of this repository on the stored `.pt` and probe rows gave the
-deployed file again (md5 49ea7f9a, 2026-11-10).
+deployed file again (md5 49ea7f9a, 2026-11-10). The deployed map does not count the pi0 output of the CNN (0.006 on
+average). `export_mix.py` counts it, so a new export gives a slightly different map.
