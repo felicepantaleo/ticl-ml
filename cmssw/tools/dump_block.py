@@ -43,7 +43,8 @@ def add_dumps(process, calibrated=True, simCopy=False):
     process.calibProbe = cms.EDAnalyzer(
         "TICLCalibrationProbe", tracksters=cms.InputTag(interp), trackToTrackster=cms.InputTag(interp, "trackToTrackster"),
         trackMode=cms.InputTag(interp, "trackMode"), tracks=tracks, trackRecoToTruth=trackTruth, graph=graph, hitIndex=index,
-        tracksterRecoToTruth=process.energyProbe.tracksterRecoToTruth, trackMomentumErrorScale=cms.double(process.ticlCandidate.hadronicTrackMomentumErrorScale.value()))
+        tracksterRecoToTruth=process.energyProbe.tracksterRecoToTruth, layerClusters=lcs, recHits=cms.VInputTag(*REC_HITS),
+        trackMomentumErrorScale=cms.double(process.ticlCandidate.hadronicTrackMomentumErrorScale.value()))
     process.dumpTask = cms.Task(process.truthBranchTargets, process.allTrackToTruthBranchAssociators, process.truthBranchTargetsNoFloor,
                                 process.truthBranchTracksterAssociatorsNoFloor)
     process.dumpPath = cms.EndPath(process.hypDumper + process.stageProbe + process.energyProbe + process.calibProbe, process.dumpTask)

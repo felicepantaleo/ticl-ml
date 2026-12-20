@@ -97,6 +97,15 @@ q = (groups["hadronic"] == 1) & (groups["nTracks"] == 1) & (groups["rawE"] > 10)
 r = np.array([a[0] / b[0] for a, b, p in zip(groups["trkE"][q], groups["trkTrueE"][q], groups["trkPurity"][q]) if p[0] >= 0.9])
 check("calibProbe: track energy within 10% of its true particle, share > 0.9", len(r) > 0 and np.mean(np.abs(r - 1) < 0.1) > 0.9, f"{np.mean(np.abs(r - 1) < 0.1):.2f} of {len(r)}")
 
+one = np.array([n == 1 and e[0] > 0 for n, e in zip(groups["nTracks"], groups["trkTrueE"])])
+r = np.array([a / b[0] for a, b in zip(groups["grpTrueE"][one], groups["trkTrueE"][one])])
+check("calibProbe: the truth group of one track has the energy of its particle", len(r) > 0 and np.all(np.abs(r - 1) < 1e-4), len(r))
+over = (groups["grpInE"] > 1.001 * groups["grpAllE"] + 1e-3) | (groups["grpInE"] > 1.001 * groups["tsTruthEReco"] + 1e-3)
+check("calibProbe: the trackster has no more energy of the group than the group or the trackster", not over.any(), int(over.sum()))
+q = groups["rawE"] > 10
+r = np.median(groups["tsTruthEReco"][q] / groups["rawE"][q])
+check("calibProbe: energy of the cells with simulated energy / raw energy of the trackster, median in 0.9-1.02", 0.9 < r < 1.02, round(float(r), 3))
+
 # PFObjectNtuplizer: each signal electron has its energy and is found, and the particle-flow candidates agree with the TICL candidates.
 raw, best = [], []
 for energy, eta, pdg, rawE, pair, frac in zip(*(pf[n] for n in ("tp_energy", "tp_eta", "tp_pdgId", "tp_rawE", "pair_tp", "pair_fracLC"))):

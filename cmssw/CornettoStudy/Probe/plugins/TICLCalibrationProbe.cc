@@ -3,12 +3,21 @@
 //   hadron or recovery on a hadronic trackster, and jet members): calorimeter features of the trackster, the energies
 //   and variances of the tracks (pion mass, trackMomentumErrorScale x sigma(p)), and the truth: the energy of the best
 //   truth particle of each track (track associator) and the adaptive-associator truth particle of the trackster.
+//   The truth group of a row is the set of distinct truth particles of its tracks, without a particle that has an
+//   ancestor in the set. grpTrueE is the sum of their energies. On the rechit scale (a cell gives a particle its share
+//   of the simulated energy times the rechit energy, HGCAL only): grpInE is the energy of the truth group and its
+//   descendants in the trackster, grpAllE is their energy in all cells, tsTruthEReco is the energy of the trackster
+//   cells that hold simulated energy. Purity = grpInE / tsTruthEReco, completeness = grpInE / grpAllE.
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 #include <vector>
 
 #include "CommonTools/UtilAlgos/interface/TFileService.h"
+#include "DataFormats/CaloRecHit/interface/CaloCluster.h"
+#include "DataFormats/DetId/interface/DetId.h"
+#include "DataFormats/HGCRecHit/interface/HGCRecHitCollections.h"
 #include "DataFormats/HGCalReco/interface/Trackster.h"
 #include "DataFormats/TrackReco/interface/Track.h"
 #include "FWCore/Framework/interface/Event.h"
@@ -28,6 +37,11 @@
 namespace {
   using MapType = ticl::TICLAssociationMap<ticl::mapWithSharedEnergyAndScore>;
   constexpr float kPionMass = 0.13957f;
+
+  bool isHGCal(uint32_t rawId) {
+    const auto det = DetId(rawId).det();
+    return det == DetId::HGCalEE || det == DetId::HGCalHSi || det == DetId::HGCalHSc;
+  }
 }  // namespace
 
 class TICLCalibrationProbe : public edm::one::EDAnalyzer<edm::one::SharedResources> {
@@ -52,6 +66,8 @@ private:
   const edm::EDGetTokenT<MapType> tsR2tToken_;
   const edm::EDGetTokenT<truth::Graph> graphToken_;
   const edm::EDGetTokenT<truth::LogicalGraphHitIndex> hitIndexToken_;
+  const edm::EDGetTokenT<std::vector<reco::CaloCluster>> lcToken_;
+  std::vector<edm::EDGetTokenT<HGCRecHitCollection>> recHitTokens_;
   const float trackMomentumErrorScale_;
 
   TTree* groups_;
@@ -59,6 +75,7 @@ private:
   // groups
   int gTs_, gHadronic_, gNLC_, gNTracks_, gNJetMembers_, gAdPdg_, gAdSignal_;
   float gRegE_, gRawE_, gRawEmE_, gAbsEta_, gSigPCA_[3], gAdE_, gAdScore_, gAdShared_;
+  float gGrpTrueE_, gGrpInE_, gGrpAllE_, gTsTruthEReco_;
   std::vector<float> gTrkE_, gTrkVar_, gTrkTrueE_, gTrkPurity_;
   std::vector<int> gTrkTruePdg_, gTrkMode_;
 };
@@ -72,7 +89,10 @@ TICLCalibrationProbe::TICLCalibrationProbe(const edm::ParameterSet& cfg)
       tsR2tToken_(consumes(cfg.getParameter<edm::InputTag>("tracksterRecoToTruth"))),
       graphToken_(consumes(cfg.getParameter<edm::InputTag>("graph"))),
       hitIndexToken_(consumes<truth::LogicalGraphHitIndex>(cfg.getParameter<edm::InputTag>("hitIndex"))),
+      lcToken_(consumes(cfg.getParameter<edm::InputTag>("layerClusters"))),
       trackMomentumErrorScale_(cfg.getParameter<double>("trackMomentumErrorScale")) {
+  for (auto const& tag : cfg.getParameter<std::vector<edm::InputTag>>("recHits"))
+    recHitTokens_.push_back(consumes<HGCRecHitCollection>(tag));
   usesResource("TFileService");
   edm::Service<TFileService> fs;
   groups_ = fs->make<TTree>("groups", "charged-hadron groups on a final trackster");
@@ -99,6 +119,10 @@ TICLCalibrationProbe::TICLCalibrationProbe(const edm::ParameterSet& cfg)
   groups_->Branch("trkPurity", &gTrkPurity_);
   groups_->Branch("trkTruePdg", &gTrkTruePdg_);
   groups_->Branch("trkMode", &gTrkMode_);
+  groups_->Branch("grpTrueE", &gGrpTrueE_);
+  groups_->Branch("grpInE", &gGrpInE_);
+  groups_->Branch("grpAllE", &gGrpAllE_);
+  groups_->Branch("tsTruthEReco", &gTsTruthEReco_);
 }
 
 TICLCalibrationProbe::Match TICLCalibrationProbe::bestMatch(const MapType& map,
@@ -129,6 +153,26 @@ void TICLCalibrationProbe::analyze(const edm::Event& evt, const edm::EventSetup&
   const auto& graph = evt.get(graphToken_);
   const std::size_t nP = graph.particles().size();
   const auto& hitIndex = evt.get(hitIndexToken_);
+  const auto& layerClusters = evt.get(lcToken_);
+
+  // Rechit energy and simulated energy of all particles, per HGCAL cell.
+  std::unordered_map<uint32_t, float> recHitE, cellSim;
+  for (auto const& token : recHitTokens_)
+    for (auto const& h : evt.get(token))
+      recHitE[h.id().rawId()] += h.energy();
+  for (uint32_t p = 0; p < nP; ++p)
+    for (auto const& h : hitIndex.directHits(truth::HitChannel::Calo, p))
+      if (isHGCal(h.detId) && h.energy > 0.f)
+        cellSim[h.detId] += h.energy;
+  // Rechit energy of a cell times the share of the simulated energy e in it; 0 without a rechit or simulated energy.
+  auto recoScale = [&](uint32_t id, float e) {
+    const auto r = recHitE.find(id);
+    const auto s = cellSim.find(id);
+    return r == recHitE.end() || s == cellSim.end() ? 0.f : r->second * std::min(1.f, e / s->second);
+  };
+  std::vector<uint32_t> truthGroup, kept;
+  std::vector<truth::LogicalGraphHitIndex::Hit> hits;
+  std::unordered_map<uint32_t, float> groupSim;
 
   // Charged-hadron groups, as in TICLCandidateArbitrationProducer.
   std::vector<std::vector<unsigned int>> groupTracks(tracksters.size());
@@ -166,6 +210,7 @@ void TICLCalibrationProbe::analyze(const edm::Event& evt, const edm::EventSetup&
     gTrkPurity_.clear();
     gTrkTruePdg_.clear();
     gTrkMode_.clear();
+    truthGroup.clear();
     gNJetMembers_ = 0;
     for (auto iTrack : groupTracks[ts]) {
       const auto& tk = tracks[iTrack];
@@ -180,8 +225,53 @@ void TICLCalibrationProbe::analyze(const edm::Event& evt, const edm::EventSetup&
       gTrkTrueE_.push_back(m.particle >= 0 ? graph.particles()[m.particle].momentum.energy() : -1.f);
       gTrkPurity_.push_back(m.particle >= 0 ? 1.f - m.score : -1.f);
       gTrkTruePdg_.push_back(m.particle >= 0 ? graph.particles()[m.particle].pdgId : 0);
+      const auto particle = static_cast<uint32_t>(m.particle);
+      if (m.particle >= 0 && std::find(truthGroup.begin(), truthGroup.end(), particle) == truthGroup.end())
+        truthGroup.push_back(particle);
     }
     gNTracks_ = static_cast<int>(groupTracks[ts].size());
+    if (truthGroup.size() > 1) {
+      kept.clear();
+      for (const auto p : truthGroup) {
+        const auto ancestors = graph.particle(p).ancestors();
+        if (std::none_of(ancestors.begin(), ancestors.end(), [&](auto const& a) {
+              return std::find(truthGroup.begin(), truthGroup.end(), a.id()) != truthGroup.end();
+            }))
+          kept.push_back(p);
+      }
+      truthGroup.swap(kept);
+    }
+    double trueE = 0., inE = 0., allE = 0., truthEReco = 0.;
+    hits.clear();
+    for (const auto p : truthGroup) {
+      trueE += graph.particles()[p].momentum.energy();
+      hitIndex.appendSubgraphHits(truth::HitChannel::Calo, p, hits);
+    }
+    groupSim.clear();
+    for (auto const& h : hits)
+      if (isHGCal(h.detId) && h.energy > 0.f)
+        groupSim[h.detId] += h.energy;
+    for (auto const& [id, e] : groupSim)
+      allE += recoScale(id, e);
+    for (std::size_t i = 0; i < t.vertices().size(); ++i) {
+      const auto lc = t.vertices()[i];
+      if (lc >= layerClusters.size())
+        continue;
+      const float share =
+          i < t.vertex_multiplicity().size() ? 1.f / std::max<float>(1.f, t.vertex_multiplicity()[i]) : 1.f;
+      for (auto const& [id, fraction] : layerClusters[lc].hitsAndFractions()) {
+        const auto s = cellSim.find(id.rawId());
+        if (s == cellSim.end())
+          continue;
+        truthEReco += share * fraction * recoScale(id.rawId(), s->second);
+        if (const auto g = groupSim.find(id.rawId()); g != groupSim.end())
+          inE += share * fraction * recoScale(id.rawId(), g->second);
+      }
+    }
+    gGrpTrueE_ = static_cast<float>(trueE);
+    gGrpInE_ = static_cast<float>(inE);
+    gGrpAllE_ = static_cast<float>(allE);
+    gTsTruthEReco_ = static_cast<float>(truthEReco);
     groups_->Fill();
   }
 }
