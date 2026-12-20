@@ -1,8 +1,8 @@
 // Study probe, not for integration. Training rows of the charged-hadron energy calibration of TICLv6.
 // Tree "groups": one row per final trackster that charged hadrons share in the arbitration (tracks in mode charged
 //   hadron or recovery on a hadronic trackster, and jet members): calorimeter features of the trackster, the energies
-//   and variances of the tracks (pion mass, trackMomentumErrorScale x sigma(p)), and the truth: the energy of the best
-//   truth particle of each track (track associator) and the adaptive-associator truth particle of the trackster.
+//   and variances of the tracks (pion mass, trackMomentumErrorScale x sigma(p)), and the truth: the energy of the
+//   truth particle of each track (TrackTruth.h) and the adaptive-associator truth particle of the trackster.
 //   The truth group of a row is the set of distinct truth particles of its tracks, without a particle that has an
 //   ancestor in the set. grpTrueE is the sum of their energies. On the rechit scale (a cell gives a particle its share
 //   of the simulated energy times the rechit energy, HGCAL only): grpInE is the energy of the truth group and its
@@ -25,6 +25,7 @@
 #include "FWCore/Framework/interface/one/EDAnalyzer.h"
 #include "FWCore/ParameterSet/interface/ParameterSet.h"
 #include "FWCore/ServiceRegistry/interface/Service.h"
+#include "FWCore/Utilities/interface/Exception.h"
 #include "RecoTICL/Interpretation/interface/AssignmentMaps.h"
 #include "SimDataFormats/Associations/interface/TICLAssociationMap.h"
 #include "SimDataFormats/TruthInfo/interface/Graph.h"
@@ -93,6 +94,8 @@ TICLCalibrationProbe::TICLCalibrationProbe(const edm::ParameterSet& cfg)
       trackMomentumErrorScale_(cfg.getParameter<double>("trackMomentumErrorScale")) {
   for (auto const& tag : cfg.getParameter<std::vector<edm::InputTag>>("recHits"))
     recHitTokens_.push_back(consumes<HGCRecHitCollection>(tag));
+  if (recHitTokens_.empty())
+    throw cms::Exception("Configuration") << "TICLCalibrationProbe needs recHits";
   usesResource("TFileService");
   edm::Service<TFileService> fs;
   groups_ = fs->make<TTree>("groups", "charged-hadron groups on a final trackster");
@@ -221,7 +224,7 @@ void TICLCalibrationProbe::analyze(const edm::Event& evt, const edm::EventSetup&
       gTrkMode_.push_back(trackMode[iTrack]);
       gNJetMembers_ += trackMode[iTrack] == static_cast<int>(ticl::TrackMode::kJetMember) ? 1 : 0;
       const auto m =
-          iTrack < tkR2t.size() ? studyprobe::trackParticle(tkR2t[iTrack], hitIndex, nP) : studyprobe::TrackMatch{};
+          iTrack < tkR2t.size() ? studyprobe::trackParticle(tkR2t[iTrack], graph, hitIndex, nP) : studyprobe::TrackMatch{};
       gTrkTrueE_.push_back(m.particle >= 0 ? graph.particles()[m.particle].momentum.energy() : -1.f);
       gTrkPurity_.push_back(m.particle >= 0 ? 1.f - m.score : -1.f);
       gTrkTruePdg_.push_back(m.particle >= 0 ? graph.particles()[m.particle].pdgId : 0);

@@ -82,6 +82,11 @@ for name in ("hypDumper/hyps", "hypDumper/neutrals"):
     x = np.stack(f[name]["x"].array(library="np"))
     check(f"{name}: finite features", np.isfinite(x).all(), x.shape)
 
+# The copies with the simulated energy: the same rows as the originals, other truth shares.
+for name in ("hypDumper/hyps", "energyProbe/cands"):
+    n, m = f[name].num_entries, f[name.replace("/", "Sim/")].num_entries
+    check(f"{name}: the copy with the simulated energy has the same rows", n == m > 0, (n, m))
+
 # CandidateEnergyProbe: the truth energy of the footprint.
 check("energyProbe: the main particle has no more energy than the footprint", np.all(cands["domFootE"] <= 1.001 * cands["footTruthE"] + 1e-3), int(np.sum(cands["domFootE"] > 1.001 * cands["footTruthE"] + 1e-3)))
 q = (cands["nTk"] == 0) & (cands["candRawE"] > 5) & (cands["footTruthE"] > 0)
@@ -97,11 +102,13 @@ q = (groups["hadronic"] == 1) & (groups["nTracks"] == 1) & (groups["rawE"] > 10)
 r = np.array([a[0] / b[0] for a, b, p in zip(groups["trkE"][q], groups["trkTrueE"][q], groups["trkPurity"][q]) if p[0] >= 0.9])
 check("calibProbe: track energy within 10% of its true particle, share > 0.9", len(r) > 0 and np.mean(np.abs(r - 1) < 0.1) > 0.9, f"{np.mean(np.abs(r - 1) < 0.1):.2f} of {len(r)}")
 
-one = np.array([n == 1 and e[0] > 0 for n, e in zip(groups["nTracks"], groups["trkTrueE"])])
-r = np.array([a / b[0] for a, b in zip(groups["grpTrueE"][one], groups["trkTrueE"][one])])
-check("calibProbe: the truth group of one track has the energy of its particle", len(r) > 0 and np.all(np.abs(r - 1) < 1e-4), len(r))
-over = (groups["grpInE"] > 1.001 * groups["grpAllE"] + 1e-3) | (groups["grpInE"] > 1.001 * groups["tsTruthEReco"] + 1e-3)
-check("calibProbe: the trackster has no more energy of the group than the group or the trackster", not over.any(), int(over.sum()))
+matched = np.concatenate([e > 0 for e in groups["trkTrueE"]])
+check("calibProbe: tracks with a truth particle, share > 0.9", matched.mean() > 0.9, round(float(matched.mean()), 3))
+one = np.array([n == 1 and e[0] > 20 and p[0] >= 0.9 and abs(d[0]) == 211 for n, e, p, d in zip(groups["nTracks"], groups["trkTrueE"], groups["trkPurity"], groups["trkTruePdg"])])
+r = np.median(groups["grpAllE"][one] / groups["grpTrueE"][one]) if one.any() else 0.0
+check("calibProbe: energy of a charged pion above 20 GeV in all cells / its true energy, median in 0.5-1.1", 0.5 < r < 1.1, f"{r:.3f} of {one.sum()}")
+r = np.median(groups["grpInE"][one] / np.maximum(groups["grpAllE"][one], 1e-6)) if one.any() else 0.0
+check("calibProbe: share of this energy in the trackster of the track, median in 0.3-1", 0.3 < r <= 1.001, f"{r:.3f} of {one.sum()}")
 q = groups["rawE"] > 10
 r = np.median(groups["tsTruthEReco"][q] / groups["rawE"][q])
 check("calibProbe: energy of the cells with simulated energy / raw energy of the trackster, median in 0.9-1.02", 0.9 < r < 1.02, round(float(r), 3))

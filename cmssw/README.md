@@ -47,7 +47,9 @@ known physics answer. A check that holds by construction (shares that add up to 
 
 ## tools (Python 3.12 or later, for example the one of CMSSW)
 
-- `dump_block.py`: `add_dumps(process)` adds the training dumps to a RECO process.
+- `dump_block.py`: `add_dumps(process)` adds the training dumps to a RECO process. `trkVar` of the calibration rows uses
+  `hadronicTrackMomentumErrorScale` of the chain. The truth particle of a track is defined in `TrackTruth.h`. Do not mix
+  these rows with rows of an earlier version in one training.
 - `closure.py <file>`: closure of the cells and particles from `TruthClosureProbe`.
 - `eg_ab.py`, `eg_candtype.py`, `eg_double.py`: electrons and photons, candidate types and double counting, for several
   settings on the same events. Layout of the input: `<task dir>/<setting>/<file>.root`, the same file names for each
@@ -61,12 +63,12 @@ energies over layers is not an energy.
 
 With the parameter `recHits`, the probes `StageTruthProbe`, `HypothesisTruthDumper` and `CandidateEnergyProbe` scale the
 simulated energy of each cell to its rechit energy. With an empty `recHits` they use the simulated energy, as in the
-dumps of the models in the top README. On the same events, the label "EM fraction >= 0.5" of the final tracksters changes
+dumps of the models in the top README. `TICLCalibrationProbe` always needs `recHits`. On the same events, the label "EM fraction >= 0.5" of the final tracksters changes
 for 3% (raw energy 2-5 GeV), 5% (5-20 GeV) and 11% (above 20 GeV) of them. Do not mix rows of the two definitions in one
 training.
 
-`PFObjectNtuplizer` divides the rechit energy of a cell by the simulated energy of all particles of the graph. The other
-probes divide it by the simulated energy of the particles at the calorimeter boundary. The two differ in the cells with
+`PFObjectNtuplizer` and `TICLCalibrationProbe` divide the rechit energy of a cell by the simulated energy of all particles
+of the graph. The other probes divide it by the simulated energy of the particles at the calorimeter boundary. The two differ in the cells with
 hits of particles that are not below a boundary particle.
 
 ## Known mistakes
@@ -120,8 +122,8 @@ Production:
 
 - `0001-study-only-hypothesis-dump.patch`: the parameter `dumpHypotheses` of `TICLInterpretationProducer`. With
   `dumpHypotheses = True` the producer puts flat products of the hypotheses: model features, weights and acceptance,
-  the claimed layer clusters and the photon-winner flag of each neutral. `HypothesisTruthDumper` reads them. The
-  commit is 1886eaabc2f of the rt3 area, on top of the RecoTICL code of `ticlv6-modifier` (see the top README).
+  the claimed layer clusters and the photon-winner flag of each neutral. `HypothesisTruthDumper` reads them. It is
+  on top of the RecoTICL code of `ticlv6-modifier` (see the top README).
 - `0002-hypothesis-dump-pre6.patch`: the same change for `ticlv6-modifier` 09fcca46e2f.
 - `neutralShare_ones_study.onnx`: a share model with output 1. The share dumps use it, so the candidates keep the full
   trackster energy. Install it as `RecoTICL/Interpretation/data/neutralEnergy/neutralShare_ones_study.onnx`.

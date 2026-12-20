@@ -27,10 +27,8 @@ if not hasattr(process, "egProbe"):
         process.truthBranchValidationPath = cms.EndPath()
         process.schedule.append(process.truthBranchValidationPath)
     addEGProbe(process)
-# Two copies of the stage probe on the same events: truth shares with the calibrated and with the simulated energy.
-add_dumps(process)
-process.stageProbeSim = process.stageProbe.clone(recHits=cms.VInputTag(), minObjDeposit=0.01)
-process.dumpPath += process.stageProbeSim
+# Two copies of three dumpers on the same events: truth shares with the calibrated and with the simulated energy.
+add_dumps(process, simCopy=True)
 from HGCalStudy.TruthClosure.customiseTruthClosure import customise as addClosure
 addClosure(process)
 process.TFileService = cms.Service("TFileService", fileName=cms.string("probes.root"))

@@ -358,12 +358,12 @@ void HypothesisTruthDumper::analyze(const edm::Event& event, const edm::EventSet
     return comp;
   };
   auto composition = [&](unsigned int h) { return compositionOf(lcsOf(h)); };
-  // Truth object of a track: the best Fixed reco-to-truth match, mapped to its object.
+  // Truth object of a track: the object of its truth particle (TrackTruth.h).
   auto trackObject = [&](int t, float& purity) {
     purity = 0.f;
     if (t < 0 || t >= static_cast<int>(tkR2t.size()) || tkR2t[t].empty())
       return -1;
-    auto const best = studyprobe::trackParticle(tkR2t[t], index, nP);
+    auto const best = studyprobe::trackParticle(tkR2t[t], graph, index, nP);
     purity = 1.f - best.score;
     return best.particle >= 0 ? objectFor(best.particle) : -1;
   };
@@ -371,7 +371,7 @@ void HypothesisTruthDumper::analyze(const edm::Event& event, const edm::EventSet
   auto trackParticle = [&](int t) {
     if (t < 0 || t >= static_cast<int>(tkR2t.size()) || tkR2t[t].empty())
       return -1;
-    return studyprobe::trackParticle(tkR2t[t], index, nP).particle;
+    return studyprobe::trackParticle(tkR2t[t], graph, index, nP).particle;
   };
   // The photon that a track comes from through a chain of e+-: the first photon above its truth particle, which must
   // be an e+-; -1 when none.

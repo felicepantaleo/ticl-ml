@@ -581,7 +581,7 @@ void StageTruthProbe::analyze(const edm::Event& event, const edm::EventSetup&) {
     if (!c.trackPtrs().empty() && c.trackPtrs()[0].isNonnull()) {
       const auto key = c.trackPtrs()[0].key();
       if (key < tkR2t.size() && !tkR2t[key].empty()) {
-        const int b = studyprobe::trackParticle(tkR2t[key], index, nP).particle;
+        const int b = studyprobe::trackParticle(tkR2t[key], graph, index, nP).particle;
         if (b >= 0)
           cTrackSpecies_ = speciesOfObj(objectFor(b));
       }

@@ -223,7 +223,7 @@ void CandidateEnergyProbe::analyze(const edm::Event& event, const edm::EventSetu
     return static_cast<float>(total);
   };
   std::unordered_map<uint32_t, float> tkCells, domCells, adCells;
-  // Particles that a charged candidate's track represents: the best Fixed truth match of the track and its descendants.
+  // Particles that the track of a charged candidate represents: its truth particle (TrackTruth.h) and the descendants.
   std::vector<bool> represented(nP, false);
   for (auto const& c : cands) {
     if (c.trackPtr().isNull())
@@ -231,7 +231,7 @@ void CandidateEnergyProbe::analyze(const edm::Event& event, const edm::EventSetu
     const auto key = c.trackPtr().key();
     if (key >= tkR2t.size() || tkR2t[key].empty())
       continue;
-    const int best = studyprobe::trackParticle(tkR2t[key], index, nP).particle;
+    const int best = studyprobe::trackParticle(tkR2t[key], graph, index, nP).particle;
     if (best < 0 || represented[best])
       continue;
     represented[best] = true;
@@ -251,7 +251,7 @@ void CandidateEnergyProbe::analyze(const edm::Event& event, const edm::EventSetu
     nTs_ = cand.tracksters().size();
     nTk_ = cand.trackPtr().isNonnull() ? 1 : 0;
 
-    // Track and its truth particle (best Fixed reco-to-truth match).
+    // Track and its truth particle (TrackTruth.h).
     tkMode_ = -2;
     tkHits_ = tkLostOuter_ = tkHP_ = 0;
     tkP_ = tkPt_ = tkEta_ = tkSigmaPOverP_ = tkPtErr_ = tkChi2n_ = -1.f;
@@ -272,7 +272,7 @@ void CandidateEnergyProbe::analyze(const edm::Event& event, const edm::EventSetu
       tkLostOuter_ = tk.hitPattern().numberOfLostHits(reco::HitPattern::MISSING_OUTER_HITS);
       tkHP_ = tk.quality(reco::TrackBase::highPurity) ? 1 : 0;
       if (key < tkR2t.size() && !tkR2t[key].empty()) {
-        const auto best = studyprobe::trackParticle(tkR2t[key], index, nP);
+        const auto best = studyprobe::trackParticle(tkR2t[key], graph, index, nP);
         if (best.particle >= 0) {
           tkParticle = best.particle;
           auto const& pd = graph.particles()[tkParticle];
